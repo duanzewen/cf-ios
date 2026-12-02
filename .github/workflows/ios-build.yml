@@ -8,6 +8,14 @@ on:
   workflow_dispatch:
 
 jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "ubuntu runner ok"
+          uname -a
+
   build:
     runs-on: macos-13
     timeout-minutes: 40
