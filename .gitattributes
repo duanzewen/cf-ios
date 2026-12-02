@@ -1,0 +1,11 @@
+# 统一换行，避免 Windows 提交、macOS 检出时脚本带 CRLF 导致 bad interpreter
+* text=auto
+*.sh text eol=lf
+*.command text eol=lf
+*.go text eol=lf
+*.yml text eol=lf
+*.plist text eol=lf
+*.swift text eol=lf
+*.png binary
+*.icns binary
+*.so binary
