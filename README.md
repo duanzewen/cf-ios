@@ -93,8 +93,25 @@ git commit -m "CF 优选 iOS"
 gh repo create cf-ios --private --source=. --push     # 或用网页建仓库再 git push
 ```
 
-推完去仓库的 **Actions** 页，等 8~15 分钟，在该次运行的 **Artifacts** 里下
-`CFYouxuan-unsigned-ipa`，解压得到 `CFYouxuan-unsigned.ipa`。
+推完去仓库的 **Actions** 页，等 1~3 分钟（实测 GitHub 机器上 `gomobile bind` + archive
+一共只要 60 秒左右，扣掉排队一般 2 分钟内），在该次运行的 **Artifacts** 里下
+`CFYouxuan-unsigned-ipa`，里面就是 `CFYouxuan-unsigned.ipa`。
+
+也可以命令行拉：
+
+```bash
+gh run list --limit 1
+gh run download <run-id> -n CFYouxuan-unsigned-ipa -D build
+```
+
+**两个已经踩过的坑，改 workflow 时别踩回去：**
+
+1. `runs-on` 只能用 `macos-15` / `macos-26` / `macos-latest`。
+   `macos-13` 会永远排队（已下线），`macos-14` 直接报
+   `The configuration 'macos-14-arm64-us-xl' is not supported`。
+2. 新版 Go 要求 `golang.org/x/mobile` 出现在项目依赖图里，`go.mod` 里那行
+   `tool golang.org/x/mobile/cmd/gobind` 不能删，否则 `gomobile bind` 直接报
+   `missing golang.org/x/mobile dependency`。
 
 这一步拿到的是**未签名**包，装上手机要自己签：
 
@@ -123,15 +140,21 @@ gh repo create cf-ios --private --source=. --push     # 或用网页建仓库再
 
 ## 六、已验证 / 未验证
 
-已验证（在本机 Windows 上跑的）：
+已验证：
 
-- Go 引擎 `go build` 通过，桌面版跑起来后 `http://127.0.0.1:PORT/?token=...` 正常返回
-  页面（113468 字节），无 token 返回 403，`/api/status` 返回 JSON；
-- 源码与安卓 12-02 07:48 的版本逐字节一致（`cfdata.go` 84214 字节、`index.html` 113468 字节）。
+- 源码与安卓 12-02 07:48 的版本逐字节一致（`cfdata.go` 84214 字节、`index.html` 113468 字节）；
+- Go 引擎在本机跑通：带 token 返回页面 113468 字节、无 token 403、`/api/status` 正常；
+- **GitHub Actions 上完整编译通过**（run 46801612651，1 分 01 秒）：
+  `gomobile bind` → `xcodegen` → `xcodebuild archive` → 打 IPA 全部成功；
+- 产物已解包核对：主二进制是 `Mach-O 64 arm64`（7.4 MB），内含 `cfandroid/core`、
+  `cf_session`、`websocket` 等引擎符号与内嵌页面；`Mobile.framework` 已嵌入；
+  `Info.plist` 的 bundle id `com.cfdata.ios`、显示名「CF 优选」、ATS 例外都在。
 
-未验证（需要 Mac）：`gomobile bind`、Swift 编译、真机运行。这几步在本机没法执行，
-到 Mac 上如果报错，先看 `ios/build-ios.sh` 的输出，常见就两种：Xcode 没装命令行工具、
-`xcodegen` 没装（脚本会自动 brew 装）。
+未验证：真机运行。手上没有 iPhone/签名证书，装上去能不能跑、界面渲染和扫描是否符合
+预期，得你签名装到机器上验证。真出问题把现象告我，我改完重推 CI。
+
+一个小坑（在这台机器上遇到的）：`git push` 走 `HTTPS_PROXY` 过代理会报
+`CONNECT tunnel failed, response 502`，改用 `socks5h://127.0.0.1:10808` 正常。
 
 ---
 
