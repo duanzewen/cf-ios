@@ -3,6 +3,10 @@ import Foundation
 import Mobile
 
 /// 负责在后台线程启动 Go 引擎，并把带令牌的本地地址交给界面。
+///
+/// 注意：gomobile 生成的是 **C 函数**（不是 Objective-C 方法），
+/// `error` 通过 `NSError**` 出参返回，Swift 不会自动变成 `throws`，
+/// 所以必须传 `&nsError`，不能用 `try`。
 final class EngineStore: ObservableObject {
     @Published var endpoint: URL?
     @Published var errorText: String?
@@ -22,22 +26,20 @@ final class EngineStore: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
         DispatchQueue.global(qos: .userInitiated).async {
-            do {
-                // gomobile 生成的 Swift 接口：StartEngine(dataDir) -> (String, error)
-                let address = try MobileStartEngine(dir.path)
-                guard let url = URL(string: address) else {
-                    throw NSError(domain: "cfdata", code: 1,
-                                  userInfo: [NSLocalizedDescriptionKey: "引擎返回了无效地址"])
-                }
-                DispatchQueue.main.async {
-                    self.starting = false
-                    self.endpoint = url
-                }
-            } catch {
-                DispatchQueue.main.async {
-                    self.starting = false
-                    self.errorText = "引擎启动失败：\(error.localizedDescription)"
-                }
+            var nsError: NSError?
+            let address = MobileStartEngine(dir.path, &nsError)
+
+            if let nsError = nsError {
+                self.fail("引擎启动失败：\(nsError.localizedDescription)")
+                return
+            }
+            guard !address.isEmpty, let url = URL(string: address) else {
+                self.fail("引擎返回了无效地址")
+                return
+            }
+            DispatchQueue.main.async {
+                self.starting = false
+                self.endpoint = url
             }
         }
     }
@@ -45,5 +47,12 @@ final class EngineStore: ObservableObject {
     func retry() {
         errorText = nil
         start()
+    }
+
+    private func fail(_ message: String) {
+        DispatchQueue.main.async {
+            self.starting = false
+            self.errorText = message
+        }
     }
 }
