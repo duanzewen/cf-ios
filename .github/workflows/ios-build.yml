@@ -1,0 +1,62 @@
+# 没有 Mac 也能出 IPA：推到 GitHub，用免费的 macOS runner 编译。
+# 产物是**未签名**的 .ipa，下载后用 AltStore / Sideloadly / TrollStore 签名安装。
+name: build-ipa
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+          cache: false
+
+      - name: 编译 Go 引擎为 Mobile.xcframework
+        run: |
+          set -euo pipefail
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          gomobile init
+          mkdir -p ios/Frameworks
+          gomobile bind -target=ios -iosversion=15.0 \
+            -o ios/Frameworks/Mobile.xcframework ./apple/mobile
+
+      - name: 生成 Xcode 工程
+        run: |
+          set -euo pipefail
+          brew install xcodegen
+          cd ios && xcodegen generate
+
+      - name: 编译（不签名）
+        run: |
+          set -euo pipefail
+          xcodebuild -project ios/CFYouxuan.xcodeproj \
+            -scheme CFYouxuan \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            -archivePath build/CFYouxuan.xcarchive \
+            archive
+
+      - name: 打未签名 IPA
+        run: |
+          set -euo pipefail
+          mkdir -p build/Payload
+          cp -R build/CFYouxuan.xcarchive/Products/Applications/CFYouxuan.app build/Payload/
+          cd build
+          zip -qry CFYouxuan-unsigned.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CFYouxuan-unsigned-ipa
+          path: build/CFYouxuan-unsigned.ipa
+          if-no-files-found: error

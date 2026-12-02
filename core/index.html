@@ -1,0 +1,2598 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <script>
+    // WebView origins change across launches; keep preferences in app-private storage.
+    if (window.Android) {
+        try {
+            const restored = JSON.parse(Android.loadSettings() || '{}');
+            Object.entries(restored).forEach(([key,value])=>{if(key.startsWith('cfdata_'))localStorage.setItem(key,String(value));});
+            const originalSet = Storage.prototype.setItem;
+            const originalRemove = Storage.prototype.removeItem;
+            let timer;
+            function persist() {
+                clearTimeout(timer);
+                timer=setTimeout(()=>{
+                    const values={};
+                    Object.keys(localStorage).filter(k=>k.startsWith('cfdata_')).forEach(k=>values[k]=localStorage.getItem(k));
+                    Android.saveSettings(JSON.stringify(values));
+                },150);
+            }
+            Storage.prototype.setItem=function(k,v){originalSet.call(this,k,v);if(this===localStorage)persist();};
+            Storage.prototype.removeItem=function(k){originalRemove.call(this,k);if(this===localStorage)persist();};
+        } catch(e) {}
+    }
+    </script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CF IP 优选</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'><circle cx='18' cy='29' r='10' fill='%23f6821f'/><circle cx='29' cy='23' r='12' fill='%23f6821f'/><rect x='8' y='28' width='32' height='11' rx='5.5' fill='%23f6821f'/></svg>">
+    <style>
+        /* ---------- 主题变量 ---------- */
+        :root {
+            --accent: #f6821f;
+            --accent-strong: #e56b0e;
+            --accent-soft: rgba(246, 130, 31, 0.12);
+            --ok: #16a34a;
+            --ok-soft: rgba(22, 163, 74, 0.12);
+            --warn: #d97706;
+            --err: #dc2626;
+            --err-soft: rgba(220, 38, 38, 0.10);
+
+            --bg: #f4f6f9;
+            --card: #ffffff;
+            --text: #1a2233;
+            --muted: #64748b;
+            --border: #e4e9f0;
+            --input-bg: #ffffff;
+            --hover: #f6f8fb;
+            --log-bg: #10141c;
+            --log-text: #c9d4e3;
+            --overlay: rgba(15, 23, 42, 0.45);
+            --shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 4px 16px rgba(16, 24, 40, 0.06);
+        }
+
+        body.dark-theme {
+            --accent: #fb8c2a;
+            --accent-strong: #ff9d45;
+            --accent-soft: rgba(251, 140, 42, 0.16);
+            --ok: #34d399;
+            --ok-soft: rgba(52, 211, 153, 0.14);
+            --warn: #fbbf24;
+            --err: #f87171;
+            --err-soft: rgba(248, 113, 113, 0.14);
+
+            --bg: #0d1117;
+            --card: #161c26;
+            --text: #e6edf3;
+            --muted: #8b949e;
+            --border: #2a3240;
+            --input-bg: #0f141c;
+            --hover: #1c232e;
+            --log-bg: #0a0d12;
+            --log-text: #a8b6c8;
+            --overlay: rgba(2, 6, 16, 0.65);
+            --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 20px rgba(0, 0, 0, 0.25);
+        }
+
+        /* ---------- 基础 ---------- */
+        * { box-sizing: border-box; }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            margin: 0;
+            padding: 20px 16px 32px;
+            line-height: 1.5;
+            -webkit-tap-highlight-color: transparent;
+            transition: background 0.25s ease, color 0.25s ease;
+        }
+
+        .container {
+            max-width: 1080px;
+            margin: 0 auto;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+
+        /* ---------- 头部 ---------- */
+        .app-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+            padding: 2px 2px 0;
+        }
+
+        .brand { display: flex; align-items: center; gap: 12px; }
+
+        .brand h1 { margin: 0; font-size: 1.35rem; font-weight: 700; letter-spacing: 0.2px; }
+
+        .brand p { margin: 0; font-size: 12.5px; color: var(--muted); }
+
+        .header-actions { display: flex; align-items: center; gap: 10px; }
+
+        .status-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            height: 34px;
+            padding: 0 14px;
+            border-radius: 999px;
+            border: 1px solid var(--border);
+            background: var(--card);
+            font-size: 13px;
+            font-weight: 600;
+            color: var(--muted);
+            white-space: nowrap;
+        }
+
+        .status-pill .dot {
+            width: 8px; height: 8px;
+            border-radius: 999px;
+            background: var(--muted);
+            flex: 0 0 auto;
+        }
+
+        .status-pill.ok { color: var(--ok); border-color: transparent; background: var(--ok-soft); }
+        .status-pill.ok .dot { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+        .status-pill.err { color: var(--err); border-color: transparent; background: var(--err-soft); }
+        .status-pill.err .dot { background: var(--err); box-shadow: 0 0 0 3px var(--err-soft); }
+
+        .icon-btn {
+            width: 38px; height: 38px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: var(--card);
+            color: var(--text);
+            font-size: 17px;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .icon-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+        /* ---------- 卡片 ---------- */
+        .card {
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            box-shadow: var(--shadow);
+            padding: 18px;
+        }
+
+        .card-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-bottom: 14px;
+        }
+
+        .card-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+        .card-title h2 { margin: 0; font-size: 15.5px; font-weight: 700; }
+
+        .badge {
+            min-width: 26px;
+            padding: 1px 9px;
+            border-radius: 999px;
+            background: var(--accent-soft);
+            color: var(--accent);
+            font-size: 12.5px;
+            font-weight: 700;
+            text-align: center;
+        }
+
+        .tag {
+            padding: 2px 10px;
+            border-radius: 999px;
+            border: 1px solid var(--border);
+            color: var(--muted);
+            font-size: 12px;
+            font-weight: 500;
+        }
+
+        /* ---------- 表单 ---------- */
+        .section-label {
+            font-size: 12.5px;
+            font-weight: 700;
+            color: var(--muted);
+            letter-spacing: 0.5px;
+            margin: 0 0 10px;
+        }
+
+        .grid-4 {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 12px;
+        }
+
+        .form-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+
+        .form-group > label { font-size: 13px; font-weight: 600; color: var(--muted); }
+
+        select, input[type="number"], input[type="text"], textarea {
+            width: 100%;
+            padding: 9px 11px;
+            border: 1px solid var(--border);
+            border-radius: 9px;
+            background: var(--input-bg);
+            color: var(--text);
+            font-size: 14px;
+            font-family: inherit;
+            outline: none;
+            transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+
+        select:focus, input:focus, textarea:focus {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px var(--accent-soft);
+        }
+
+        textarea { resize: vertical; min-height: 76px; }
+
+        .speed-url-row { display: flex; gap: 10px; }
+
+        .speed-url-row select { flex: 0 0 240px; }
+
+        .speed-url-row input { flex: 1; min-width: 0; }
+
+        .mt-14 { margin-top: 14px; }
+
+        /* IP 来源切换 */
+        .seg {
+            display: inline-flex;
+            gap: 4px;
+            padding: 4px;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+        }
+
+        .seg-btn {
+            border: none;
+            background: transparent;
+            color: var(--muted);
+            font-size: 13.5px;
+            font-weight: 600;
+            padding: 7px 16px;
+            border-radius: 7px;
+            cursor: pointer;
+            transition: all 0.15s ease;
+            font-family: inherit;
+        }
+
+        .seg-btn.active { background: var(--card); color: var(--text); box-shadow: 0 1px 4px rgba(0,0,0,0.10); }
+
+        .src-panel { margin-top: 12px; }
+
+        .file-drop {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            padding: 20px 14px;
+            border: 1.5px dashed var(--border);
+            border-radius: 10px;
+            color: var(--muted);
+            font-size: 13.5px;
+            cursor: pointer;
+            transition: all 0.15s ease;
+            text-align: center;
+        }
+
+        .file-drop:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+        .file-drop.has-file { border-style: solid; border-color: var(--ok); color: var(--ok); background: var(--ok-soft); }
+
+        /* ---------- 主按钮 ---------- */
+        .primary-btn {
+            width: 100%;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 9px;
+            min-height: 48px;
+            margin-top: 16px;
+            border: none;
+            border-radius: 11px;
+            background: linear-gradient(135deg, var(--accent-strong), var(--accent));
+            color: #fff;
+            font-size: 15.5px;
+            font-weight: 700;
+            font-family: inherit;
+            cursor: pointer;
+            box-shadow: 0 4px 14px rgba(246, 130, 31, 0.30);
+            transition: all 0.15s ease;
+        }
+
+        .primary-btn:hover:not(:disabled) { filter: brightness(1.06); transform: translateY(-1px); }
+
+        .primary-btn:disabled { opacity: 0.55; cursor: not-allowed; box-shadow: none; }
+
+        .primary-btn.accent {
+            background: linear-gradient(135deg, #d97706, #f59e0b);
+            box-shadow: 0 4px 14px rgba(245, 158, 11, 0.30);
+        }
+
+        .primary-btn .action-icon { font-size: 13px; letter-spacing: -1px; }
+
+        /* ---------- 进度条 ---------- */
+        .progress-container { display: none; flex-direction: column; gap: 7px; padding: 0 2px; }
+
+        .progress-head { display: flex; justify-content: space-between; align-items: center; }
+
+        .progress-label { font-size: 13px; font-weight: 600; color: var(--muted); }
+
+        .progress-track {
+            height: 10px;
+            border-radius: 999px;
+            background: var(--border);
+            overflow: hidden;
+        }
+
+        .progress-bar {
+            height: 100%;
+            width: 0%;
+            border-radius: 999px;
+            background: linear-gradient(90deg, var(--accent-strong), var(--accent));
+            transition: width 0.25s ease;
+        }
+
+        .progress-track.error .progress-bar { background: var(--err); }
+
+        .progress-track.ok .progress-bar { background: var(--ok); }
+
+        /* ---------- 筛选与工具行 ---------- */
+        .result-footer {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            flex-wrap: wrap;
+            margin-top: 12px;
+            padding-top: 12px;
+            border-top: 1px solid var(--border);
+        }
+
+        .result-footer label { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; font-weight: 600; font-size: 13.5px; }
+
+        .result-footer .spacer { flex: 1; }
+
+        .btn-save {
+            padding: 8px 22px;
+            border: none;
+            border-radius: 9px;
+            background: linear-gradient(135deg, #059669, #10b981);
+            color: #fff;
+            font-size: 14px;
+            font-weight: 700;
+            font-family: inherit;
+            cursor: pointer;
+            transition: all 0.15s ease;
+            box-shadow: 0 3px 10px rgba(16, 185, 129, 0.25);
+        }
+
+        .btn-save:hover { filter: brightness(1.08); transform: translateY(-1px); }
+
+        .flag-img {
+            width: 20px;
+            height: 14px;
+            border-radius: 2.5px;
+            object-fit: cover;
+            vertical-align: -2px;
+            margin-right: 5px;
+            box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.10);
+        }
+
+        .exit-loc {
+            display: inline-block;
+            margin-left: 5px;
+            padding: 1px 7px;
+            border-radius: 999px;
+            background: rgba(14, 165, 233, 0.12);
+            color: #0284c7;
+            font-size: 11px;
+            font-weight: 700;
+        }
+
+        .ip-badge {
+            display: inline-block;
+            padding: 1px 8px;
+            border-radius: 6px;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            color: var(--muted);
+            font-size: 11.5px;
+            font-weight: 700;
+        }
+
+        .selection-tools {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            flex-wrap: wrap;
+            margin-bottom: 12px;
+            font-size: 13.5px;
+            color: var(--muted);
+        }
+
+        .selection-tools label { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; font-weight: 600; color: var(--text); }
+
+        .btn-outline {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 7px 14px;
+            border: 1px solid var(--border);
+            border-radius: 9px;
+            background: var(--card);
+            color: var(--text);
+            font-size: 13.5px;
+            font-weight: 600;
+            font-family: inherit;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .btn-outline:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
+        .btn-outline:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        .btn-primary-sm {
+            padding: 7px 14px;
+            border: none;
+            border-radius: 9px;
+            background: var(--accent);
+            color: #fff;
+            font-size: 13.5px;
+            font-weight: 700;
+            font-family: inherit;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .btn-primary-sm:hover { filter: brightness(1.08); }
+
+        /* ---------- 结果表格 ---------- */
+        .table-wrap {
+            overflow: auto;
+            max-height: 62vh;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+        }
+
+        table { width: 100%; border-collapse: collapse; font-size: 13.5px; min-width: 1040px; }
+
+        thead th {
+            position: sticky;
+            top: 0;
+            z-index: 2;
+            background: var(--bg);
+            color: var(--muted);
+            font-size: 12px;
+            font-weight: 700;
+            text-align: left;
+            padding: 10px 12px;
+            border-bottom: 1px solid var(--border);
+            white-space: nowrap;
+        }
+
+        thead th.filterable { cursor: pointer; user-select: none; }
+        thead th.filterable:hover { color: var(--accent); }
+        thead th.filter-active { color: var(--accent); }
+        .filter-caret { font-size: 10px; opacity: 0.7; }
+
+        .filter-menu {
+            display: none;
+            position: fixed;
+            z-index: 1200;
+            min-width: 230px;
+            max-width: 300px;
+            max-height: 340px;
+            overflow-y: auto;
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22);
+            padding: 10px;
+        }
+
+        .fm-head {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            margin-bottom: 8px;
+        }
+
+        .fm-head span { flex: 1; font-size: 12.5px; font-weight: 700; color: var(--muted); }
+
+        .fm-head button {
+            padding: 4px 12px;
+            border: 1px solid var(--border);
+            border-radius: 7px;
+            background: var(--card);
+            color: var(--text);
+            font-size: 12px;
+            font-weight: 600;
+            font-family: inherit;
+            cursor: pointer;
+        }
+
+        .fm-head button:hover { border-color: var(--accent); color: var(--accent); }
+
+        .fm-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 8px;
+            border-radius: 7px;
+            font-size: 13px;
+            cursor: pointer;
+        }
+
+        .fm-item:hover { background: var(--hover); }
+
+        .fm-item .fm-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+        .fm-item .fm-count { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+        tbody td {
+            padding: 9px 12px;
+            border-bottom: 1px solid var(--border);
+            white-space: nowrap;
+        }
+
+        tbody tr:last-child td { border-bottom: none; }
+        tbody tr:hover { background: var(--hover); }
+
+        .col-check { width: 36px; }
+        input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+
+        .copy-ip {
+            cursor: pointer;
+            border-bottom: 1px dashed var(--border);
+            padding-bottom: 1px;
+            transition: color 0.15s ease;
+        }
+
+        .copy-ip:hover { color: var(--accent); }
+
+        .muted { color: var(--muted); }
+
+        .lat-badge {
+            display: inline-block;
+            min-width: 62px;
+            text-align: center;
+            padding: 2px 9px;
+            border-radius: 999px;
+            font-size: 12.5px;
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .action-btn {
+            padding: 5px 12px;
+            border: 1px solid var(--border);
+            border-radius: 7px;
+            background: var(--card);
+            color: var(--text);
+            font-size: 12.5px;
+            font-weight: 600;
+            font-family: inherit;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+
+        .action-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
+        .action-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        .action-btn.loading { color: var(--accent); border-color: var(--accent); }
+
+        .speed-val { font-weight: 700; font-variant-numeric: tabular-nums; }
+
+        .table-empty {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 6px;
+            padding: 42px 16px;
+            color: var(--muted);
+            font-size: 13.5px;
+        }
+
+        .table-empty .empty-icon { font-size: 30px; opacity: 0.5; }
+
+        /* ---------- 日志 ---------- */
+        .log-card { padding: 0; overflow: hidden; }
+
+        .log-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 12px 18px;
+        }
+
+        .log-toggle {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            border: none;
+            background: transparent;
+            color: var(--muted);
+            font-size: 13.5px;
+            font-weight: 600;
+            font-family: inherit;
+            cursor: pointer;
+            padding: 4px 2px;
+        }
+
+        .log-toggle:hover { color: var(--accent); }
+
+        .log-box {
+            background: var(--log-bg);
+            color: var(--log-text);
+            font-family: ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace;
+            font-size: 12.5px;
+            line-height: 1.7;
+            padding: 12px 16px;
+            max-height: 260px;
+            overflow-y: auto;
+        }
+
+        .log-box .log-time { opacity: 0.45; margin-right: 6px; }
+
+        .is-hidden { display: none; }
+
+        /* ---------- 弹窗 ---------- */
+        .modal-overlay {
+            position: fixed;
+            inset: 0;
+            background: var(--overlay);
+            backdrop-filter: blur(3px);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            padding: 16px;
+            z-index: 1000;
+        }
+
+        .modal-overlay.show { display: flex; }
+
+        .modal {
+            width: min(440px, 100%);
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.25);
+            padding: 22px;
+        }
+
+        .modal h3 { margin: 0 0 8px; font-size: 17px; }
+
+        .modal p { margin: 0; color: var(--muted); font-size: 13.5px; }
+
+        .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+
+        .modal-btn {
+            min-height: 38px;
+            padding: 9px 18px;
+            border: none;
+            border-radius: 9px;
+            font-size: 14px;
+            font-weight: 600;
+            font-family: inherit;
+            cursor: pointer;
+        }
+
+        .modal-btn.ghost { background: var(--bg); color: var(--text); border: 1px solid var(--border); }
+
+        .copy-modal-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 8px;
+            margin-top: 12px;
+        }
+
+        .copy-field {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            font-size: 13px;
+            padding: 7px 10px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            cursor: pointer;
+            color: var(--text);
+        }
+
+        .copy-field:hover { border-color: var(--accent); }
+
+        .seg-sm { display: flex; gap: 8px; margin-top: 12px; }
+
+        .vless-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px;
+        }
+
+        .copy-preview {
+            padding: 9px 11px;
+            border: 1px solid var(--border);
+            border-radius: 9px;
+            background: var(--bg);
+            font-family: ui-monospace, Consolas, monospace;
+            font-size: 12.5px;
+            color: var(--text);
+            overflow-x: auto;
+            white-space: nowrap;
+        }
+
+        /* ---------- 本机 IP 卡片 ---------- */
+        .myip-row {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 14px;
+        }
+
+        .myip-card {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-left: 3px solid var(--accent);
+            border-radius: 12px;
+            box-shadow: var(--shadow);
+            padding: 14px 18px;
+            min-width: 0;
+        }
+
+        .myip-card .myip-family {
+            font-size: 12px;
+            font-weight: 700;
+            color: var(--accent);
+            background: var(--accent-soft);
+            border-radius: 6px;
+            padding: 3px 8px;
+            flex: 0 0 auto;
+        }
+
+        .myip-family.v6 { color: #0ea5e9; background: rgba(14, 165, 233, 0.12); }
+
+        .myip-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+
+        .myip-ip {
+            font-size: 15px;
+            font-weight: 700;
+            font-family: ui-monospace, Consolas, monospace;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .myip-org { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+        .myip-card .myip-badge {
+            margin-left: auto;
+            flex: 0 0 auto;
+            font-size: 12px;
+            font-weight: 700;
+            color: #047857;
+            background: rgba(16, 185, 129, 0.12);
+            border-radius: 999px;
+            padding: 3px 10px;
+            white-space: nowrap;
+        }
+
+        /* ---------- IP 库 / 待选列表 ---------- */
+        .library-row { display: flex; gap: 10px; }
+
+        .library-row select { flex: 1; min-width: 0; }
+
+        .library-row .btn-outline { flex: 0 0 auto; white-space: nowrap; }
+
+        #asnInput { max-width: 180px; }
+
+        #manualIPTargets {
+            font-family: ui-monospace, Consolas, monospace;
+            font-size: 12.5px;
+            line-height: 1.7;
+        }
+
+        /* ---------- 高级设置折叠 ---------- */
+        .adv-details {
+            margin-top: 14px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: var(--bg);
+        }
+
+        .adv-details summary {
+            list-style: none;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 11px 14px;
+            font-size: 13.5px;
+            font-weight: 700;
+            color: var(--text);
+            user-select: none;
+        }
+
+        .adv-details summary::-webkit-details-marker { display: none; }
+
+        .adv-details summary::after {
+            content: "▾";
+            margin-left: auto;
+            color: var(--muted);
+            transition: transform 0.15s ease;
+        }
+
+        .adv-details[open] summary::after { transform: rotate(180deg); }
+
+        .adv-hint { font-size: 12px; font-weight: 500; color: var(--muted); }
+
+        .adv-body { padding: 4px 14px 14px; }
+
+        /* ---------- 响应式 ---------- */
+        @media (max-width: 768px) {
+            body { padding: 14px 12px 24px; }
+            .app-header { justify-content: center; text-align: center; }
+            .header-actions { width: 100%; justify-content: center; }
+            .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .card { padding: 15px; border-radius: 12px; }
+            .myip-row { grid-template-columns: 1fr; }
+            .library-row { flex-wrap: wrap; }
+            .brand h1 { font-size: 1.2rem; }
+            .copy-modal-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+
+        @media (max-width: 420px) {
+            .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+            .seg-btn { padding: 7px 10px; font-size: 13px; }
+            .primary-btn { font-size: 14.5px; }
+        }
+    
+        .mobile-tools { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:12px 0; }
+        .mobile-note { color:var(--text-muted); font-size:12px; line-height:1.7; }
+        button, input, select, textarea { touch-action:manipulation; }
+        @media (max-width:600px) {
+            input:not([type=checkbox]), select, textarea { font-size:16px !important; min-height:44px; }
+            button, summary { min-height:44px; }
+            .table-wrap { overflow-x:auto; -webkit-overflow-scrolling:touch; }
+            #scanTable { min-width:1100px; }
+            .modal { max-height:85vh; overflow-y:auto; width:calc(100% - 24px); box-sizing:border-box; }
+            .app-header { text-align:left; justify-content:space-between; }
+            .header-actions { justify-content:space-between; }
+            .brand h1 { font-size:1.15rem; }
+            .result-footer { flex-wrap:wrap; gap:8px; }
+            .container { padding-bottom:20px; }
+            .copy-modal-grid, .vless-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- 头部 -->
+        <header class="app-header">
+            <div class="brand">
+                <svg width="36" height="36" viewBox="0 0 48 48" aria-hidden="true">
+                    <defs>
+                        <linearGradient id="cloudGrad" x1="0" y1="0" x2="1" y2="1">
+                            <stop offset="0%" stop-color="#ff9d3c"/>
+                            <stop offset="100%" stop-color="#f6821f"/>
+                        </linearGradient>
+                    </defs>
+                    <circle cx="17" cy="30" r="10" fill="url(#cloudGrad)"/>
+                    <circle cx="29" cy="23" r="12" fill="url(#cloudGrad)"/>
+                    <rect x="7" y="29" width="34" height="11" rx="5.5" fill="url(#cloudGrad)"/>
+                </svg>
+                <div>
+                    <h1>CF IP 优选</h1>
+                    <p>扫描 · 测速 · 整理 Cloudflare IP</p>
+                </div>
+            </div>
+            <div class="header-actions">
+                <span class="status-pill" id="status"><span class="dot"></span><span class="status-text">正在连接服务器...</span></span>
+                <button type="button" class="icon-btn" id="themeToggle" onclick="toggleTheme()" aria-label="切换深浅色主题">🌙</button>
+            </div>
+        </header>
+
+        <!-- 本机出站 IP 卡片 -->
+        <div class="myip-row">
+            <div class="myip-card">
+                <span class="myip-family v4">IPv4</span>
+                <div class="myip-info">
+                    <span class="myip-ip" id="myip4">获取中...</span>
+                    <span class="myip-org" id="myip4org">&nbsp;</span>
+                </div>
+                <span class="myip-badge" id="myip4badge" hidden></span>
+            </div>
+            <div class="myip-card">
+                <span class="myip-family v6">IPv6</span>
+                <div class="myip-info">
+                    <span class="myip-ip" id="myip6">获取中...</span>
+                    <span class="myip-org" id="myip6org">&nbsp;</span>
+                </div>
+                <span class="myip-badge" id="myip6badge" hidden></span>
+            </div>
+        </div>
+
+        <!-- 待选列表 -->
+        <div class="card">
+            <div class="card-head" style="margin-bottom:12px;">
+                <div class="card-title"><h2>待选列表</h2><span class="tag" id="listCount">0 行</span></div>
+                <div class="card-tools">
+                    <button type="button" class="btn-outline" onclick="clearTargetList()">清空</button>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label>IP 库</label>
+                <div class="library-row">
+                    <select id="ipLibrary">
+                        <option value="cf_v4" selected>CF 官方列表 v4</option>
+                        <option value="cf_v6">CF 官方列表 v6</option>
+                        <option value="as">自定义 AS…</option>
+                        <option value="url">自定义 URL…</option>
+                    </select>
+                    <input type="text" id="asnInput" placeholder="AS 号，如 3258" hidden>
+                    <input type="text" id="urlInput" placeholder="列表 URL（raw 文本/接口）" hidden style="min-width:220px;">
+                    <button type="button" class="btn-outline" onclick="loadLibrary()">载入</button>
+                    <button type="button" class="btn-outline" onclick="document.getElementById('localIPFile').click()">导入文件</button>
+                    <input type="file" id="localIPFile" accept=".txt,.csv,text/plain,text/csv" hidden>
+                </div>
+            </div>
+
+            <div class="form-group mt-14">
+                <textarea id="manualIPTargets" rows="7" placeholder="选择 IP 库、导入文件或直接手动输入，每行一个，支持：&#10;CIDR 网段：103.21.244.0/22、2606:4700::/32&#10;IP 段：162.159.152.0-162.159.153.255&#10;IP:端口：128.241.22.61:443&#10;CloudflareST CSV（含 ASN 组织）"></textarea>
+            </div>
+
+            <!-- 高级设置 -->
+            <div class="mobile-tools">
+                <label for="mobileProfile">性能方案</label>
+                <select id="mobileProfile" onchange="applyMobileProfile(this.value)">
+                    <option value="economy">省电 · 256 个</option>
+                    <option value="balanced" selected>均衡 · 512 个</option>
+                    <option value="fast">快速 · 2048 个</option>
+                </select>
+                <button class="btn-outline" type="button" onclick="abortMobileTask()">停止扫描</button>
+                <button class="btn-outline" type="button" onclick="if(window.Android)Android.exit()">退出</button>
+            </div>
+            <p class="mobile-note">测速无单次下载大小上限，按测速时长结束。切到后台后可从通知栏返回。结果表格可左右滑动。</p>
+            <details class="adv-details">
+                <summary>高级设置<span class="adv-hint">待测数量、超时、并发、端口、测速</span></summary>
+                <div class="adv-body">
+                    <div class="grid-4">
+                        <div class="form-group">
+                            <label for="maxTargets">待测 IP 数</label>
+                            <input type="number" id="maxTargets" value="512" placeholder="0 = 全部">
+                        </div>
+                        <div class="form-group">
+                            <label for="testDelay">超时时间 (ms)</label>
+                            <input type="number" id="testDelay" value="1000" placeholder="默认500，超过丢弃">
+                        </div>
+                        <div class="form-group">
+                            <label for="tcpConc">TCP 并发</label>
+                            <input type="number" id="tcpConc" value="32" placeholder="默认 100">
+                        </div>
+                        <div class="form-group">
+                            <label for="tlsConc">TLS 并发</label>
+                            <input type="number" id="tlsConc" value="16" placeholder="默认 50">
+                        </div>
+                        <div class="form-group">
+                            <label for="scanPort">优选端口</label>
+                            <input type="text" id="scanPort" value="443" placeholder="443 / 443,8443 / 5-999 / 0">
+                        </div>
+                    </div>
+
+                    <div class="grid-4 mt-14">
+                        <div class="form-group">
+                            <label for="v2Conc">V2 验证并发</label>
+                            <input type="number" id="v2Conc" value="4" placeholder="默认 10">
+                        </div>
+                        <div class="form-group">
+                            <label for="speedConc">测速并发</label>
+                            <input type="number" id="speedConc" value="1" placeholder="默认 3">
+                        </div>
+                        <div class="form-group" style="grid-column: span 2;">
+                            <label for="probeDomain">优选域名（SNI / Host）</label>
+                            <input type="text" id="probeDomain" value="" placeholder="可选：填写你的 SNI / Host 域名">
+                        </div>
+                    </div>
+
+                    <div class="grid-4 mt-14">
+                        <div class="form-group" style="grid-column: span 2;">
+                            <label for="probeUUID">UUID（仅启用 VLESS 验证时使用）</label>
+                            <input type="text" id="probeUUID" value="" placeholder="VLESS 验证时填写 UUID">
+                        </div>
+                        <div class="form-group" style="grid-column: span 2;">
+                            <label for="wsPath">WS 路径（PATH）</label>
+                            <input type="text" id="wsPath" value="/" placeholder="/ 或 /uuid">
+                        </div>
+                    </div>
+
+                    <div class="form-group mt-14">
+                        <label for="confirmVLESS">
+                            <input type="checkbox" id="confirmVLESS" autocomplete="off" style="width: auto;">
+                            启用 VLESS 验证（每次开始前确认，可能消耗额度）
+                        </label>
+                    </div>
+
+                    <div class="form-group mt-14">
+                        <label for="speedUrl">测速地址</label>
+                        <div class="speed-url-row">
+                            <select id="speedUrlPreset">
+                                <option value="speed.cloudflare.com/__down?bytes=99999999">speed.cloudflare.com（官方）</option>
+                                <option value="cf.090227.xyz/__down?bytes=99999999">cf.090227.xyz</option>
+                                <option value="speed.okl.abrdns.com/__down?bytes=99999999">speed.okl.abrdns.com</option>
+                                <option value="">自定义</option>
+                            </select>
+                            <input type="text" id="speedUrl" value="speed.cloudflare.com/__down?bytes=99999999" placeholder="speed.cloudflare.com/__down?bytes=99999999">
+                        </div>
+                    </div>
+                </div>
+            </details>
+
+            <button onclick="handlePrimaryAction()" id="btnStart" class="primary-btn">
+                <span class="action-icon">▶</span>
+                <span class="action-title">开始扫描与测试</span>
+                <span class="action-subtitle is-hidden"></span>
+            </button>
+        </div>
+
+        <!-- 进度 -->
+        <div class="progress-container" id="progressBox">
+            <div class="progress-head">
+                <span class="progress-label" id="progressLabel">准备中</span>
+            </div>
+            <div class="progress-track" id="progressTrack">
+                <div class="progress-bar" id="progressBar"></div>
+            </div>
+        </div>
+
+        <!-- 扫描结果 -->
+        <div id="scan" class="card">
+            <div class="card-head">
+                <div class="card-title">
+                    <h2>扫描结果</h2>
+                    <span class="badge" id="scanCount">0</span>
+                    <span class="tag" id="cfIdentity">Cloudflare 类型：等待识别</span>
+                </div>
+                <span class="tag" style="border:none;background:var(--bg);">延迟与 V2 可用性按你的域名+UUID+WS 路径全链路实测</span>
+            </div>
+
+            <div class="table-wrap">
+                <table id="scanTable">
+                    <thead>
+                        <tr>
+                            <th class="col-check"><input type="checkbox" id="selectAllHeader" onchange="toggleSelectAll(this.checked)" aria-label="全选"></th>
+                            <th>IP 地址</th>
+                            <th class="filterable" data-col="ip" onclick="toggleFilterMenu(event,'ip')">IP <span class="filter-caret">▾</span></th>
+                            <th class="filterable" data-col="dc" onclick="toggleFilterMenu(event,'dc')">数据中心 <span class="filter-caret">▾</span></th>
+                            <th class="filterable" data-col="country" onclick="toggleFilterMenu(event,'country')">国家 <span class="filter-caret">▾</span></th>
+                            <th>城市</th>
+                            <th>延迟</th>
+                            <th>端口</th>
+                            <th>测速</th>
+                            <th class="filterable" data-col="exit" onclick="toggleFilterMenu(event,'exit')">出口 <span class="filter-caret">▾</span></th>
+                            <th class="filterable" data-col="asn" onclick="toggleFilterMenu(event,'asn')">ASN <span class="filter-caret">▾</span></th>
+                            <th>组织</th>
+                            <th class="filterable" data-col="cftype" onclick="toggleFilterMenu(event,'cftype')">类型 <span class="filter-caret">▾</span></th>
+                        </tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+                <div class="table-empty" id="tableEmpty">
+                    <span class="empty-icon">☁️</span>
+                    <span>暂无扫描结果</span>
+                    <span style="font-size:12.5px;">配置好参数后点击「开始扫描与测试」</span>
+                </div>
+            </div>
+
+            <div class="result-footer">
+                <button type="button" class="btn-outline" onclick="invertSelection()">反选</button>
+                <span id="selectedCount">已选 0 项</span>
+                <span id="shownCount" class="muted"></span>
+                <span class="spacer"></span>
+                <button type="button" class="btn-save" onclick="openCopyModal()">保存</button>
+            </div>
+        </div>
+
+        <!-- 日志 -->
+        <div class="card log-card">
+            <div class="log-head">
+                <span style="font-size:13.5px;font-weight:700;">运行日志</span>
+                <button class="log-toggle" type="button" onclick="toggleLog()">显示日志 <span id="logChevron">▾</span></button>
+            </div>
+            <div class="log-box is-hidden" id="logBox">
+                <div><span class="log-time">[系统]</span>等待操作...</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 列头筛选面板 -->
+    <div class="filter-menu" id="filterMenu"></div>
+
+    <!-- 确认弹窗 -->
+    <div class="modal-overlay" id="confirmModal">
+        <div class="modal">
+            <h3 id="confirmTitle">请确认</h3>
+            <p id="confirmMessage"></p>
+            <div class="modal-actions">
+                <button class="modal-btn ghost" id="confirmCancel">取消</button>
+                <button class="modal-btn" id="confirmOk" style="background:var(--accent);color:#fff;">确认</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 复制弹窗 -->
+    <div class="modal-overlay" id="copyModal">
+        <div class="modal copy-modal">
+            <h3>复制扫描结果</h3>
+            <p id="copyModalSummary">请选择要复制的字段</p>
+            <div class="seg" style="margin-top:12px;">
+                <button type="button" class="seg-btn active" data-copymode="fields" onclick="setCopyMode('fields')">字段拼接</button>
+                <button type="button" class="seg-btn" data-copymode="vless" onclick="setCopyMode('vless')">VLESS 链接</button>
+            </div>
+            <div class="form-group mt-14">
+                <label>输出示例（第一条）</label>
+                <div class="copy-preview" id="copyPreview">—</div>
+            </div>
+            <div id="fieldModeBox">
+            <div class="form-group mt-14">
+                <label for="copyFormat">自定义格式（留空使用字段拼接）</label>
+                <input type="text" id="copyFormat" value="{ip}:{port}#{flag}{country}-{asn}-{org}-{latency}" placeholder="{ip}:{port}#{flag}{country}-{asn}-{org}-{latency}">
+            </div>
+            <div class="seg-sm">
+                <button type="button" class="btn-outline" onclick="setCopyFields(true)">全选字段</button>
+                <button type="button" class="btn-outline" onclick="setCopyFields(false)">仅 IP:端口</button>
+                <button type="button" class="btn-outline" onclick="setCopyFieldsDefault()">默认选择</button>
+            </div>
+            <div class="copy-modal-grid">
+                <label class="copy-field"><input type="checkbox" data-copy-field="ipport" checked> IP:端口</label>
+                <label class="copy-field"><input type="checkbox" data-copy-field="flag"> 国旗</label>
+                <label class="copy-field"><input type="checkbox" data-copy-field="dc" checked> 数据中心</label>
+                <label class="copy-field"><input type="checkbox" data-copy-field="country" checked> 国家</label>
+                <label class="copy-field"><input type="checkbox" data-copy-field="region"> 地区</label>
+                <label class="copy-field"><input type="checkbox" data-copy-field="city" checked> 城市</label>
+                <label class="copy-field"><input type="checkbox" data-copy-field="latency"> 网络延迟</label>
+                <label class="copy-field"><input type="checkbox" data-copy-field="speed"> 下载速度</label>
+                <label class="copy-field"><input type="checkbox" data-copy-field="cfType"> CF 类型</label>
+                <label class="copy-field"><input type="checkbox" data-copy-field="exitip"> 出口 IP</label>
+                <label class="copy-field"><input type="checkbox" data-copy-field="asn"> ASN</label>
+                <label class="copy-field"><input type="checkbox" data-copy-field="org"> 组织</label>
+            </div>
+            </div>
+            <div id="vlessModeBox" hidden>
+                <p style="margin:6px 0 10px;font-size:12.5px;color:var(--muted);">按下面的全局参数为每条选中结果生成 vless:// 链接（参数会自动带入扫描设置并保存）</p>
+                <div class="vless-grid">
+                    <div class="form-group"><label>UUID</label><input type="text" id="vlessUUID"></div>
+                    <div class="form-group"><label>SNI</label><input type="text" id="vlessSni"></div>
+                    <div class="form-group"><label>Host</label><input type="text" id="vlessHost"></div>
+                    <div class="form-group"><label>Path</label><input type="text" id="vlessPath"></div>
+                    <div class="form-group"><label>传输 type</label><select id="vlessType"><option value="ws" selected>ws</option><option value="grpc">grpc</option><option value="tcp">tcp</option></select></div>
+                    <div class="form-group"><label>安全 security</label><select id="vlessSecurity"><option value="tls" selected>tls</option><option value="none">none</option><option value="reality">reality</option></select></div>
+                    <div class="form-group"><label>指纹 fp</label><select id="vlessFp"><option value="chrome" selected>chrome</option><option value="firefox">firefox</option><option value="safari">safari</option><option value="edge">edge</option><option value="random">random</option></select></div>
+                    <div class="form-group"><label>ALPN</label><input type="text" id="vlessAlpn" value="http/1.1"></div>
+                </div>
+            </div>
+            <div class="modal-actions">
+                <button class="modal-btn ghost" type="button" onclick="closeCopyModal()">取消</button>
+                <button class="modal-btn ghost" type="button" onclick="exportMobileResults(false)">保存文件</button>
+                <button class="modal-btn ghost" type="button" onclick="exportMobileResults(true)">分享</button>
+                <button class="modal-btn" type="button" onclick="copySelectedResults()" style="background:var(--accent);color:#fff;">复制结果</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let ws;
+        let scanResultsCount = 0;
+        let currentTestingDC = '';
+        let dcList = [];
+
+        let scanData = [];
+        let scanStartedList = '';
+        let pendingNewScan = false;
+        let isScanPaused = false;
+        let isScanRunning = false;
+        let isBusyAction = false;
+        let confirmAction = null;
+        const selectedTargetIds = new Set();
+
+        // ---------------- 连接 ----------------
+        function connect() {
+            const wsProtocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
+            ws = new WebSocket(wsProtocol + window.location.host + "/ws");
+
+            ws.onopen = () => {
+                updateStatus("已连接", true);
+                log("已连接到服务器");
+            };
+
+            ws.onclose = () => {
+                updateStatus("连接断开，重连中...", false);
+                log("连接断开，正在重连...");
+                setTimeout(connect, 3000);
+            };
+
+            ws.onmessage = (event) => {
+                handleMessage(JSON.parse(event.data));
+            };
+        }
+
+        function handleMessage(msg) {
+            switch (msg.type) {
+                case 'mobile_snapshot': {
+                    scanData=[];scanResultsCount=0;selectedTargetIds.clear();
+                    document.querySelector('#scanTable tbody').innerHTML='';
+                    addScanResults(msg.data.results);
+                    Object.values(msg.data.speeds || {}).forEach(updateSpeedResult);
+                    isScanRunning=!!msg.data.running;
+                    isScanPaused=!!msg.data.paused;
+                    isBusyAction=false;
+                    if(msg.data.progress)updateProgress(msg.data.progress.current,msg.data.progress.total,'扫描中');
+                    setActionButtonsDisabled(isScanRunning && !isScanPaused);
+                    if(!isScanRunning){sortAndRenderScanResults();if(scanData.length)setProgressState('done');}
+                    updatePrimaryButton();
+                    break;
+                }
+                case 'log':
+                    if (typeof msg.data === 'string' && msg.data.includes('继续扫描中')) {
+                        isScanPaused = false;
+                        isScanRunning = true;
+                        setActionButtonsDisabled(true);
+                        updatePrimaryButton();
+                    }
+                    log(msg.data);
+                    break;
+                case 'scan_progress':
+                    updateProgress(msg.data.current, msg.data.total, "扫描中");
+                    break;
+                case 'scan_result':
+                    addScanResults([msg.data]);
+                    break;
+                case 'scan_result_batch':
+                    addScanResults(msg.data);
+                    break;
+                case 'speed_test_progress':
+                    updateSpeedProgress(msg.data);
+                    break;
+                case 'scan_complete_wait_dc':
+                    isScanRunning = false;
+                    setActionButtonsDisabled(false);
+                    updatePrimaryButton();
+                    sortAndRenderScanResults();
+                    setProgressState(isScanPaused ? 'paused' : 'done');
+                    log(isScanPaused ? '扫描已暂停，可继续扫描' : '扫描完成，可在结果列表中直接测速');
+                    break;
+                case 'scan_paused':
+                    isScanPaused = true;
+                    isScanRunning = true;
+                    setActionButtonsDisabled(true);
+                    updatePrimaryButton();
+                    break;
+                case 'speed_test_result':
+                    updateSpeedResult(msg.data);
+                    break;
+                case 'test_busy':
+                    log('当前有任务正在运行，请稍候再试');
+                    break;
+                case 'test_complete':
+                    log('数据中心测试完成');
+                    break;
+                case 'reset_resources_done':
+                    log('资源已重置');
+                    break;
+                case 'task_aborted':
+                    isScanRunning = false;
+                    isScanPaused = false;
+                    isBusyAction = false;
+                    setActionButtonsDisabled(false);
+                    updatePrimaryButton();
+                    if (pendingNewScan) {
+                        pendingNewScan = false;
+                        log('旧任务已停止，开始新扫描...');
+                        startUnifiedTask();
+                    }
+                    break;
+                case 'task_idle':
+                    isScanRunning = false;
+                    isScanPaused = false;
+                    isBusyAction = false;
+                    setActionButtonsDisabled(false);
+                    updatePrimaryButton();
+                    break;
+                case 'ip_library':
+                    fillTargetList(msg.data.content, msg.data.count);
+                    break;
+                case 'error':
+                    log("错误: " + msg.data);
+                    // 暂停期间的错误（如 IP 库载入失败）不重置扫描状态
+                    if (isScanPaused) {
+                        break;
+                    }
+                    isBusyAction = false;
+                    isScanRunning = false;
+                    isScanPaused = false;
+                    setActionButtonsDisabled(false);
+                    updatePrimaryButton();
+                    setProgressState('error');
+                    break;
+            }
+        }
+
+        // ---------------- 主按钮状态 ----------------
+        function updatePrimaryButton() {
+            const btn = document.getElementById('btnStart');
+            if (!btn) return;
+            const icon = btn.querySelector('.action-icon');
+            const title = btn.querySelector('.action-title');
+
+            if (isBusyAction) {
+                btn.disabled = true;
+                return;
+            }
+
+            btn.disabled = false;
+            if (isScanRunning) {
+                if (isScanPaused) {
+                    if (icon) icon.textContent = '▶';
+                    if (title) title.textContent = '继续扫描';
+                    btn.className = 'primary-btn';
+                } else {
+                    if (icon) icon.textContent = '❚❚';
+                    if (title) title.textContent = '暂停扫描';
+                    btn.className = 'primary-btn accent';
+                }
+                return;
+            }
+
+            if (isScanPaused) {
+                const listChanged = document.getElementById('manualIPTargets').value.trim() !== scanStartedList;
+                if (icon) icon.textContent = '▶';
+                if (title) title.textContent = listChanged ? '开始新扫描' : '继续扫描';
+                btn.className = 'primary-btn';
+                return;
+            }
+
+            if (icon) icon.textContent = '▶';
+            if (title) title.textContent = '开始扫描与测试';
+            btn.className = 'primary-btn';
+        }
+
+        function handlePrimaryAction() {
+            if (isBusyAction) return;
+            if (isScanRunning) {
+                toggleScanPause();
+                return;
+            }
+            if (isScanPaused) {
+                const listChanged = document.getElementById('manualIPTargets').value.trim() !== scanStartedList;
+                if (listChanged) {
+                    // 待选列表已更换：取消旧任务，结束后自动用新列表重新开始
+                    pendingNewScan = true;
+                    isBusyAction = true;
+                    updatePrimaryButton();
+                    ws.send(JSON.stringify({ type: 'abort_task', data: {} }));
+                    log('检测到新列表，正在停止旧任务...');
+                    return;
+                }
+                isScanRunning = true;
+                toggleScanPause();
+                return;
+            }
+            startUnifiedTask();
+        }
+
+        function setActionButtonsDisabled(disabled) {
+            [
+                'localIPFile',
+                'mobileProfile',
+                'tcpConc',
+                'tlsConc',
+                'v2Conc',
+                'speedConc',
+                'scanPort',
+                'testDelay',
+                'maxTargets',
+                'speedUrl',
+                'speedUrlPreset',
+                'probeDomain',
+                'probeUUID',
+                'wsPath',
+                'confirmVLESS',
+                'manualIPTargets',
+                'ipLibrary',
+                'asnInput',
+                'urlInput'
+            ].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.disabled = disabled;
+            });
+
+            document.querySelectorAll('#scanTable .action-btn').forEach(btn => {
+                btn.disabled = disabled;
+            });
+
+            updatePrimaryButton();
+        }
+
+        function toggleScanPause() {
+            if (!ws || ws.readyState !== WebSocket.OPEN || !isScanRunning || isBusyAction) return;
+            const willResume = isScanPaused;
+            ws.send(JSON.stringify({
+                type: willResume ? 'resume_task' : 'pause_task',
+                data: {}
+            }));
+
+            isScanPaused = !willResume;
+            log(willResume ? '已请求继续扫描' : '已请求暂停扫描');
+            updatePrimaryButton();
+        }
+
+        // ---------------- 启动任务 ----------------
+        async function startUnifiedTask() {
+            if (!ws || ws.readyState !== WebSocket.OPEN) {
+                log('尚未连接服务器，请稍候再试');
+                return;
+            }
+
+            const ipType = document.getElementById('ipLibrary').value === 'cf_v6' ? 6 : 4;
+            const maxTargets = parseInt(document.getElementById('maxTargets').value) || 0;
+            const tcpConc = parseInt(document.getElementById('tcpConc').value) || 100;
+            const tlsConc = parseInt(document.getElementById('tlsConc').value) || 50;
+            const v2Conc = parseInt(document.getElementById('v2Conc').value) || 10;
+            const speedConc = parseInt(document.getElementById('speedConc').value) || 3;
+            const ports = document.getElementById('scanPort').value.trim() || '443';
+            const delay = parseInt(document.getElementById('testDelay').value) || 500;
+            const domain = document.getElementById('probeDomain').value.trim();
+            const uuid = document.getElementById('probeUUID').value.trim();
+            const wsPath = document.getElementById('wsPath').value.trim();
+            const speedUrl = document.getElementById('speedUrl').value.trim();
+            const localContent = document.getElementById('manualIPTargets').value.trim();
+            const confirmVLESS = document.getElementById('confirmVLESS').checked;
+            if (confirmVLESS) {
+                if (!uuid) {
+                    log('开启 VLESS 验证前，请填写 UUID');
+                    return;
+                }
+            }
+
+            try {
+                if (speedUrl) {
+                    localStorage.setItem('cfdata_speed_url', speedUrl);
+                    if (window.Android && typeof Android.saveSpeedUrl === 'function') {
+                        Android.saveSpeedUrl(speedUrl);
+                    }
+                }
+                if (domain) localStorage.setItem('cfdata_probe_domain', domain); else localStorage.removeItem('cfdata_probe_domain');
+                localStorage.setItem('cfdata_scan_port', ports);
+                if (uuid) localStorage.setItem('cfdata_probe_uuid', uuid); else localStorage.removeItem('cfdata_probe_uuid');
+                localStorage.setItem('cfdata_ws_path', wsPath);
+            } catch (e) {}
+
+            const btn = document.getElementById('btnStart');
+            btn.disabled = true;
+            isBusyAction = false;
+            isScanRunning = true;
+            isScanPaused = false;
+            setActionButtonsDisabled(true);
+            updatePrimaryButton();
+
+            document.querySelector('#scanTable tbody').innerHTML = '';
+
+            scanResultsCount = 0;
+            dcList = [];
+            scanData = [];
+            selectedTargetIds.clear();
+            window.__cfIdentitySet = false;
+            updateCFIdentity('');
+            updateSelectedCount();
+            updateEmptyState();
+
+            updateBadge('scanCount', 0);
+
+            const payload = {
+                type: 'start_task',
+                data: { ipType, tcpConc, tlsConc, v2Conc, speedConc, ports, maxTargets, delay, domain, confirmVLESS }
+            };
+            if (confirmVLESS) Object.assign(payload.data, { uuid, wsPath });
+            if (speedUrl) {
+                payload.data.speedUrl = speedUrl;
+            }
+            if (localContent) {
+                payload.data.localContent = localContent;
+            }
+
+            ws.send(JSON.stringify(payload));
+            scanStartedList = localContent;
+            pendingNewScan = false;
+
+            document.getElementById('progressBox').style.display = 'flex';
+            setProgressState('normal');
+            updateProgress(0, 100, "准备中");
+        }
+
+        // ---------------- 单 IP 测速 ----------------
+        function runSpeedTest(ip, targetPort) {
+            if(!ws || ws.readyState!==WebSocket.OPEN){log('连接断开，请稍后重试');return;}
+            const ipId = targetId(ip, targetPort);
+            const btn = document.getElementById('scan-btn-speed-' + ipId) || document.getElementById('btn-speed-' + ipId);
+            if (btn) {
+                btn.textContent = "测速中...";
+                btn.disabled = true;
+                btn.classList.add('loading');
+            }
+
+            const port = Number(targetPort) || parseInt(String(document.getElementById('scanPort').value.trim()).split(/[,-]/)[0]) || 443;
+            const speedUrlInput = document.getElementById('speedUrl');
+            const speedUrl = speedUrlInput ? speedUrlInput.value.trim() : "";
+
+            if (speedUrl) {
+                try {
+                    localStorage.setItem('cfdata_speed_url', speedUrl);
+                    if (window.Android && typeof Android.saveSpeedUrl === 'function') {
+                        Android.saveSpeedUrl(speedUrl);
+                    }
+                } catch (e) {}
+            }
+
+            ws.send(JSON.stringify({
+                type: 'start_speed_test',
+                data: { ip, port, speedUrl }
+            }));
+        }
+
+        function updateSpeedProgress(data) {
+            const ipId = targetId(data.ip, data.port);
+            const cell = document.getElementById('scan-speed-cell-' + ipId);
+            if (cell) {
+                cell.innerHTML = `<button class="action-btn loading" disabled>测速中</button> <strong class="speed-val" style="color:var(--accent)">${data.speed}</strong>`;
+            }
+        }
+
+        function updateSpeedResult(data) {
+            const result=scanData.find(r=>targetId(r.IP,r.Port)===targetId(data.ip,data.port));
+            if(result)result.Speed=data.speed;
+            const ipId = targetId(data.ip, data.port);
+            const cell = document.getElementById('scan-speed-cell-' + ipId) || document.getElementById('speed-cell-' + ipId);
+            if (cell) {
+                cell.innerHTML = `<button class="action-btn" onclick="runSpeedTest('${data.ip}', ${data.port || 0})">重新测速</button> <strong class="speed-val" style="color:${getSpeedResultColor(data.speed)}">${data.speed}</strong>`;
+            }
+        }
+
+        function targetId(ip, port) {
+            return `${ip.replace(/:/g, '_').replace(/\./g, '_')}_${Number(port) || 0}`;
+        }
+
+        // ---------------- 复制 ----------------
+        function copyToClipboard(text, element) {
+            if(window.Android){Android.copy(String(text));return;}
+            const showCopied = () => {
+                const originalText = element.textContent;
+                element.textContent = "已复制!";
+                element.style.color = "var(--ok)";
+                setTimeout(() => {
+                    element.textContent = originalText;
+                    element.style.color = "";
+                }, 1000);
+            };
+
+            const fallbackCopy = () => {
+                const textarea = document.createElement('textarea');
+                textarea.value = text;
+                textarea.setAttribute('readonly', 'readonly');
+                textarea.style.position = 'fixed';
+                textarea.style.top = '-9999px';
+                textarea.style.opacity = '0';
+                document.body.appendChild(textarea);
+                textarea.focus();
+                textarea.select();
+                textarea.setSelectionRange(0, textarea.value.length);
+
+                let copied = false;
+                try {
+                    copied = document.execCommand('copy');
+                } catch (err) {
+                    copied = false;
+                }
+
+                document.body.removeChild(textarea);
+                if (copied) {
+                    showCopied();
+                } else {
+                    log('复制失败，请手动复制 IP');
+                }
+            };
+
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(text).then(showCopied).catch(() => {
+                    fallbackCopy();
+                });
+                return;
+            }
+
+            fallbackCopy();
+        }
+
+        function formatTargetForCopy(res) {
+            const ip = res.IP.includes(':') ? `[${res.IP}]` : res.IP;
+            const selectedFields = [...document.querySelectorAll('[data-copy-field]:checked')].map(input => input.dataset.copyField);
+            const values = {
+                ip,
+                port: res.Port || '',
+                dc: res.DataCenter || '',
+                country: countryDisplay(res.Country).code,
+                flag: countryDisplay(res.Country).flag,
+                region: res.Region || '',
+                city: res.City || '',
+                latency: res.LatencyStr || '',
+                speed: res.Speed || '',
+                cfType: res.CFType || '',
+                asn: res.ASN || '',
+                org: res.ASOrg || '',
+                exitip: res.ExitIP || ''
+            };
+
+            if (!selectedFields.includes('ipport')) {
+                values.ip = '';
+                values.port = '';
+            }
+            ['dc', 'country', 'flag', 'region', 'city', 'latency', 'speed', 'cfType', 'asn', 'org', 'exitip'].forEach(field => {
+                if (!selectedFields.includes(field)) values[field] = '';
+            });
+
+            const format = document.getElementById('copyFormat').value.trim();
+            if (format) {
+                return format.replace(/\{(ip|port|dc|country|flag|region|city|latency|speed|cfType|asn|org|exitip)\}/g, (_, key) => values[key] ?? '');
+            }
+
+            const parts = [];
+            if (selectedFields.includes('ipport')) parts.push(`${values.ip}:${values.port}`);
+            if (selectedFields.includes('dc')) parts.push(values.dc);
+            if (selectedFields.includes('country')) parts.push(values.country);
+            if (selectedFields.includes('flag')) parts.push(values.flag);
+            if (selectedFields.includes('region')) parts.push(values.region);
+            if (selectedFields.includes('city')) parts.push(values.city);
+            if (selectedFields.includes('latency')) parts.push(values.latency);
+            if (selectedFields.includes('speed')) parts.push(values.speed);
+            if (selectedFields.includes('cfType')) parts.push(values.cfType);
+            if (selectedFields.includes('asn')) parts.push(values.asn);
+            if (selectedFields.includes('exitip')) parts.push(values.exitip);
+            if (selectedFields.includes('org')) parts.push(values.org);
+            return parts.filter(Boolean).join(' ');
+        }
+
+        function openCopyModal() {
+            const selected = scanData.filter(res => selectedTargetIds.has(targetId(res.IP, res.Port)));
+            if (selected.length === 0) {
+                log('请先选择要复制的扫描结果');
+                return;
+            }
+            document.getElementById('copyModalSummary').textContent = `已选择 ${selected.length} 条结果，可设置复制字段和格式`;
+            restoreCopySettings();
+            restoreVlessSettings();
+            const savedMode = (() => { try { return localStorage.getItem('cfdata_copy_mode'); } catch (e) { return null; } })();
+            setCopyMode(savedMode === 'vless' ? 'vless' : 'fields');
+            document.getElementById('copyModal').classList.add('show');
+            updateCopyPreview();
+        }
+
+        function closeCopyModal() {
+            document.getElementById('copyModal').classList.remove('show');
+        }
+
+        function setCopyFields(selected) {
+            document.querySelectorAll('[data-copy-field]').forEach(input => {
+                input.checked = selected || input.dataset.copyField === 'ipport';
+            });
+            saveCopySettings();
+            updateCopyPreview();
+        }
+
+        function setCopyFieldsDefault() {
+            const defaults = ['ipport', 'country', 'flag', 'latency', 'asn', 'org'];
+            document.querySelectorAll('[data-copy-field]').forEach(input => {
+                input.checked = defaults.includes(input.dataset.copyField);
+            });
+            saveCopySettings();
+            updateCopyPreview();
+        }
+
+        let copyMode = 'fields';
+
+        function setCopyMode(mode) {
+            copyMode = mode === 'vless' ? 'vless' : 'fields';
+            document.querySelectorAll('[data-copymode]').forEach(b => b.classList.toggle('active', b.dataset.copymode === copyMode));
+            document.getElementById('fieldModeBox').hidden = copyMode !== 'fields';
+            document.getElementById('vlessModeBox').hidden = copyMode !== 'vless';
+            try { localStorage.setItem('cfdata_copy_mode', copyMode); } catch (e) {}
+            updateCopyPreview();
+        }
+
+        function genVlessLink(res) {
+            const g = id => document.getElementById(id).value.trim();
+            const uuid = g('vlessUUID') || '00000000-0000-0000-0000-000000000000';
+            const sni = g('vlessSni');
+            const hostParam = g('vlessHost');
+            const path = g('vlessPath');
+            const fp = g('vlessFp');
+            const alpn = g('vlessAlpn');
+            const type = g('vlessType');
+            const sec = g('vlessSecurity');
+            let params = 'encryption=none&security=' + encodeURIComponent(sec) +
+                '&sni=' + encodeURIComponent(sni) +
+                '&fp=' + encodeURIComponent(fp) +
+                '&alpn=' + encodeURIComponent(alpn) +
+                '&type=' + encodeURIComponent(type);
+            if (hostParam) params += '&host=' + encodeURIComponent(hostParam);
+            if (path) params += '&path=' + encodeURIComponent(path);
+            const country = countryDisplay(res.Country);
+            const ipPart = res.IP.includes(':') ? '[' + res.IP + ']' : res.IP;
+            const nameParts = [
+                country.flag + (country.code !== '--' ? country.code.toUpperCase() : ''),
+                res.DataCenter || '',
+                res.ASOrg || '',
+                res.ASN ? 'AS' + res.ASN : ''
+            ].filter(Boolean);
+            const name = nameParts.join('-') || 'CF节点';
+            return 'vless://' + uuid + '@' + ipPart + ':' + (res.Port || 443) + '?' + params + '#' + encodeURIComponent(name);
+        }
+
+        function saveVlessSettings() {
+            try {
+                ['vlessUUID', 'vlessSni', 'vlessHost', 'vlessPath', 'vlessType', 'vlessSecurity', 'vlessFp', 'vlessAlpn'].forEach(id => {
+                    localStorage.setItem('cfdata_' + id, document.getElementById(id).value);
+                });
+            } catch (e) {}
+        }
+
+        function restoreVlessSettings() {
+            const defaults = {
+                vlessUUID: document.getElementById('probeUUID').value.trim(),
+                vlessSni: document.getElementById('probeDomain').value.trim(),
+                vlessHost: document.getElementById('probeDomain').value.trim(),
+                vlessPath: document.getElementById('wsPath').value.trim() || '/',
+                vlessType: 'ws',
+                vlessSecurity: 'tls',
+                vlessFp: 'chrome',
+                vlessAlpn: 'http/1.1'
+            };
+            try {
+                ['vlessUUID', 'vlessSni', 'vlessHost', 'vlessPath', 'vlessType', 'vlessSecurity', 'vlessFp', 'vlessAlpn'].forEach(id => {
+                    const el = document.getElementById(id);
+                    const saved = localStorage.getItem('cfdata_' + id);
+                    if (saved !== null && saved !== '') el.value = saved;
+                    else if (!el.value.trim() && defaults[id]) el.value = defaults[id];
+                });
+            } catch (e) {}
+        }
+
+        function initVlessFields() {
+            ['vlessUUID', 'vlessSni', 'vlessHost', 'vlessPath', 'vlessType', 'vlessSecurity', 'vlessFp', 'vlessAlpn'].forEach(id => {
+                const el = document.getElementById(id);
+                el.addEventListener('change', saveVlessSettings);
+                el.addEventListener('input', saveVlessSettings);
+            });
+        }
+
+        function saveCopySettings() {
+            try {
+                const checked = [...document.querySelectorAll('[data-copy-field]:checked')].map(i => i.dataset.copyField);
+                localStorage.setItem('cfdata_copy_fields', JSON.stringify(checked));
+                localStorage.setItem('cfdata_copy_format', document.getElementById('copyFormat').value);
+            } catch (e) {}
+        }
+
+        function restoreCopySettings() {
+            try {
+                const savedFields = JSON.parse(localStorage.getItem('cfdata_copy_fields') || 'null');
+                if (Array.isArray(savedFields)) {
+                    document.querySelectorAll('[data-copy-field]').forEach(input => {
+                        input.checked = savedFields.includes(input.dataset.copyField);
+                    });
+                }
+                const savedFormat = localStorage.getItem('cfdata_copy_format');
+                if (savedFormat !== null) document.getElementById('copyFormat').value = savedFormat;
+            } catch (e) {}
+        }
+
+        function updateCopyPreview() {
+            const el = document.getElementById('copyPreview');
+            if (!el) return;
+            const selected = scanData.filter(res => selectedTargetIds.has(targetId(res.IP, res.Port)));
+            if (selected.length === 0) {
+                el.textContent = '—';
+                return;
+            }
+            if (copyMode === 'vless') {
+                const links = selected.map(genVlessLink);
+                el.textContent = links.length > 1
+                    ? links[0] + ('\n…（复制时共 ' + links.length + ' 条，每行一条）')
+                    : links[0];
+                return;
+            }
+            const first = selected[0];
+            const text = formatTargetForCopy(first);
+            // 预览里把国旗 emoji 渲染成国旗图片（Windows 不显示国旗 emoji）
+            const country = countryDisplay(first.Country);
+            let html = escHtml(text);
+            if (country.code && country.code !== '--' && country.flag) {
+                const img = `<img class="flag-img" src="https://flagcdn.com/w40/${encodeURIComponent(country.code)}.png" alt="">`;
+                html = html.split(escHtml(country.flag)).join(img);
+            }
+            el.innerHTML = html;
+        }
+
+        function copySelectedResults() {
+            const selected = scanData.filter(res => selectedTargetIds.has(targetId(res.IP, res.Port)));
+            if (selected.length === 0) {
+                log('请先选择要复制的扫描结果');
+                return;
+            }
+            const text = copyMode === 'vless'
+                ? selected.map(genVlessLink).join('\n')
+                : selected.map(formatTargetForCopy).join('\n');
+            closeCopyModal();
+            if(window.Android){Android.copy(text);log(`已复制 ${selected.length} 条结果`);return;}
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(text).then(() => log(`已复制 ${selected.length} 条扫描结果`)).catch(() => log('复制失败，请检查浏览器剪贴板权限'));
+                return;
+            }
+            const textarea = document.createElement('textarea');
+            textarea.value = text;
+            textarea.style.position = 'fixed';
+            textarea.style.opacity = '0';
+            document.body.appendChild(textarea);
+            textarea.select();
+            const copied = document.execCommand('copy');
+            document.body.removeChild(textarea);
+            log(copied ? `已复制 ${selected.length} 条扫描结果` : '复制失败，请手动复制');
+        }
+
+        // ---------------- 扫描结果渲染 ----------------
+        const LIVE_RENDER_CAP = 150;   // 扫描过程中表格最多实时渲染的行数
+        const FINAL_RENDER_CAP = 200;  // 扫描完成后按延迟排序最多渲染的行数
+
+
+    function addScanResults(items) {
+        if (!Array.isArray(items) || items.length === 0) return;
+        const seen=new Set(scanData.map(r=>targetId(r.IP,r.Port)));
+        items=items.filter(r=>{const id=targetId(r.IP,r.Port);if(seen.has(id))return false;seen.add(id);return true;});
+        scanResultsCount += items.length;
+        updateBadge('scanCount', scanResultsCount);
+        if (!window.__cfIdentitySet && items[0].CFType) {
+            updateCFIdentity(items[0].CFType);
+            window.__cfIdentitySet = true;
+        }
+        scanData.push(...items);
+
+        const filtered = anyFilterActive();
+        const tbody = document.querySelector('#scanTable tbody');
+        let inserted = 0;
+        const rows=[];
+        for (const res of items) {
+            if (tbody.children.length+inserted >= LIVE_RENDER_CAP) break;
+            if (filtered && !matchesScanFilters(res)) continue;
+            rows.push(renderRowHTML(res));
+            inserted++;
+        }
+        if (rows.length)tbody.insertAdjacentHTML('beforeend',rows.join(''));
+        if (inserted > 0) updateEmptyState();
+        updateShownCount(tbody.children.length);
+    }
+
+        function updateShownCount(shown) {
+            const el = document.getElementById('shownCount');
+            if (el) el.textContent = `已显示 ${shown} / 共 ${scanData.length} 条`;
+        }
+
+        function escHtml(value) {
+            return String(value ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+        }
+
+        function flagImg(code) {
+            if (!code || code === '--') return '';
+            return `<img class="flag-img" src="https://flagcdn.com/w40/${encodeURIComponent(code)}.png" alt="" loading="lazy">`;
+        }
+
+        function ipFamily(ip) {
+            return String(ip || '').includes(':') ? 'v6' : 'v4';
+        }
+
+        function renderRowHTML(res) {
+            const ipId = targetId(res.IP, res.Port);
+            const country = countryDisplay(res.Country);
+            const lat = getLatencyColor(res.LatencyStr);
+            return `<tr>
+                <td class="col-check"><input type="checkbox" class="row-select scan-row-select" data-target-id="${ipId}" ${selectedTargetIds.has(ipId) ? 'checked' : ''} onchange="toggleResultSelection('${ipId}', this.checked)" aria-label="选择 ${res.IP}"></td>
+                <td><span class="copy-ip" onclick="copyToClipboard('${res.IP}', this)" title="点击复制 IP">${res.IP}</span></td>
+                <td><span class="ip-badge">${ipFamily(res.IP).toUpperCase()}</span></td>
+                <td class="muted"><span class="copy-ip" onclick="copyToClipboard(decodeURIComponent('${encodeURIComponent(res.DataCenter || '').replace(/'/g,'%27')}'), this)" title="点击复制数据中心">${escHtml(res.DataCenter) || '-'}</span></td>
+                <td class="muted"><span class="copy-ip" onclick="copyToClipboard('${country.code}', this)" title="点击复制国家代码">${flagImg(country.code)}${country.code.toUpperCase()}</span></td>
+                <td class="muted">${escHtml(res.City) || '-'}</td>
+                <td><span class="lat-badge" style="color:${lat};background:${latColorBg(lat)}">${escHtml(res.LatencyStr)}</span></td>
+                <td class="muted">${res.Port || '-'}</td>
+                <td id="scan-speed-cell-${ipId}"><button class="action-btn" id="scan-btn-speed-${ipId}" onclick="runSpeedTest('${res.IP}', ${res.Port || 0})">${res.Speed ? "重新测速" : "测速"}</button> ${res.Speed ? `<strong class="speed-val" style="color:${getSpeedResultColor(res.Speed)}">${escHtml(res.Speed)}</strong>` : ""}</td>
+                <td>${res.ExitIP ? `<span class="copy-ip" onclick="copyToClipboard('${res.ExitIP}', this)" title="点击复制出口 IP">${res.ExitIP}</span>${res.ExitLoc ? ` <span class="exit-loc">${escHtml(res.ExitLoc)}</span>` : ''}` : '-'}</td>
+                <td class="muted">${escHtml(res.ASN) || '-'}</td>
+                <td class="muted" title="${escHtml(res.ASOrg)}">${escHtml(res.ASOrg) || '-'}</td>
+                <td class="muted">${escHtml(res.CFType) || '未知'}</td>
+            </tr>`;
+        }
+
+        function sortAndRenderScanResults() {
+            scanData.sort((a, b) => {
+                return parseFloat(a.LatencyStr) - parseFloat(b.LatencyStr);
+            });
+
+            renderVisibleRows();
+        }
+
+        function renderVisibleRows() {
+            const tbody = document.querySelector('#scanTable tbody');
+            tbody.innerHTML = '';
+            let shown = 0;
+            const rows=[];
+            for (const res of scanData) {
+                if (shown >= FINAL_RENDER_CAP) break;
+                if (!matchesScanFilters(res)) continue;
+                rows.push(renderRowHTML(res));
+                shown++;
+            }
+            tbody.innerHTML=rows.join('');
+            updateShownCount(shown);
+            updateEmptyState();
+            updateSelectAllState();
+        }
+
+        function countryDisplay(code) {
+            const raw = String(code || '').trim();
+            const aliases = {
+                '中国香港特别行政区': 'HK',
+                '中国香港': 'HK',
+                '香港': 'HK',
+                '中国澳门特别行政区': 'MO',
+                '中国台湾': 'TW',
+                '台湾': 'TW',
+                '中国': 'CN',
+                '美国': 'US',
+                '日本': 'JP',
+                '韩国': 'KR',
+                '英国': 'GB',
+                '印度': 'IN',
+                '德国': 'DE',
+                '法国': 'FR',
+                '加拿大': 'CA',
+                '澳大利亚': 'AU',
+                '新加坡': 'SG'
+            };
+            const normalized = (aliases[raw] || raw).toUpperCase();
+            if (!/^[A-Z]{2}$/.test(normalized)) return { code: '--', flag: '' };
+            const flag = String.fromCodePoint(...[...normalized].map(letter => 127397 + letter.charCodeAt(0)));
+            return { code: normalized.toLowerCase(), flag };
+        }
+
+        // ---------------- 列头筛选 ----------------
+        // 每列: all=true 不过滤；否则仅显示 selected 中的值
+        const colFilters = {
+            ip:      { all: true, selected: new Set() },
+            dc:      { all: true, selected: new Set() },
+            country: { all: true, selected: new Set() },
+            asn:     { all: true, selected: new Set() },
+            cftype:  { all: true, selected: new Set() }
+        };
+        const colValueFn = {
+            ip:      res => ipFamily(res.IP),
+            dc:      res => res.DataCenter || '',
+            country: res => countryDisplay(res.Country).code,
+            asn:     res => res.ASN || '',
+            cftype:  res => res.CFType || '未知',
+            exit:    res => res.ExitLoc || (res.ExitIP ? '有出口' : '无出口')
+        };
+        const colLabels = { ip: 'IP 类型', dc: '数据中心', country: '国家 / 地区', asn: 'ASN', cftype: '优选类型', exit: '出口位置' };
+        let openFilterCol = null;
+
+        function columnPass(col, res) {
+            const f = colFilters[col];
+            if (f.all) return true;
+            return f.selected.has(colValueFn[col](res));
+        }
+
+        function matchesScanFilters(res) {
+            for (const col in colFilters) {
+                if (!columnPass(col, res)) return false;
+            }
+            return true;
+        }
+
+        function anyFilterActive() {
+            return Object.values(colFilters).some(f => !f.all);
+        }
+
+        function colUniqueValues(col) {
+            const counts = new Map();
+            for (const res of scanData) {
+                const v = colValueFn[col](res);
+                counts.set(v, (counts.get(v) || 0) + 1);
+            }
+            return [...counts.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
+        }
+
+        function toggleFilterMenu(event, col) {
+            event.stopPropagation();
+            const menu = document.getElementById('filterMenu');
+            if (openFilterCol === col) {
+                closeFilterMenu();
+                return;
+            }
+            openFilterCol = col;
+            renderFilterMenu(col);
+            menu.style.display = 'block';
+            const rect = event.currentTarget.getBoundingClientRect();
+            const left = Math.max(8, Math.min(rect.left, window.innerWidth - 270));
+            menu.style.left = left + 'px';
+            menu.style.top = (rect.bottom + 6) + 'px';
+        }
+
+        function closeFilterMenu() {
+            document.getElementById('filterMenu').style.display = 'none';
+            openFilterCol = null;
+        }
+
+        function renderFilterMenu(col) {
+            const f = colFilters[col];
+            const values = colUniqueValues(col);
+            const items = values.map(([value, count], idx) => {
+                const checked = f.all || f.selected.has(value);
+                const display = col === 'country'
+                    ? String(value).toUpperCase()
+                    : (value || '(空)');
+                const flagHtml = col === 'country' ? flagImg(value) : '';
+                return `<label class="fm-item"><input type="checkbox" data-idx="${idx}" ${checked ? 'checked' : ''} onchange="filterCheckCol('${col}', ${idx}, this.checked)"><span class="fm-label">${flagHtml}${escHtml(display)}</span><span class="fm-count">(${count})</span></label>`;
+            }).join('');
+            document.getElementById('filterMenu').innerHTML =
+                `<div class="fm-head"><span>${colLabels[col]}</span><button type="button" onclick="filterSelectAllCol('${col}')">全选</button><button type="button" onclick="filterInvertCol('${col}')">反选</button></div>` +
+                (items || '<div style="padding:10px;color:var(--muted);font-size:12.5px;">暂无数据</div>');
+        }
+
+        function filterCheckCol(col, idx, checked) {
+            if (openFilterCol !== col) return; // 面板未针对该列打开时忽略，避免用到过期的值列表
+            const f = colFilters[col];
+            const values = colUniqueValues(col).map(([v]) => v);
+            if (idx < 0 || idx >= values.length) return;
+            const value = values[idx];
+            if (f.all) {
+                if (checked) return;
+                f.all = false;
+                f.selected = new Set(values);
+                f.selected.delete(value);
+            } else {
+                if (checked) f.selected.add(value);
+                else f.selected.delete(value);
+                if (f.selected.size === values.length) {
+                    f.all = true;
+                    f.selected.clear();
+                }
+            }
+            updateFilterIndicators();
+            applyColumnFilters();
+        }
+
+        function filterSelectAllCol(col) {
+            const f = colFilters[col];
+            f.all = true;
+            f.selected.clear();
+            renderFilterMenu(col);
+            updateFilterIndicators();
+            applyColumnFilters();
+        }
+
+        function filterInvertCol(col) {
+            const f = colFilters[col];
+            const values = colUniqueValues(col).map(([v]) => v);
+            if (f.all) {
+                f.all = false;
+                f.selected = new Set();
+            } else {
+                f.selected = new Set(values.filter(v => !f.selected.has(v)));
+                if (f.selected.size === values.length) f.all = true;
+            }
+            renderFilterMenu(col);
+            updateFilterIndicators();
+            applyColumnFilters();
+        }
+
+        function updateFilterIndicators() {
+            document.querySelectorAll('#scanTable thead th.filterable').forEach(th => {
+                const f = colFilters[th.dataset.col];
+                if (f) th.classList.toggle('filter-active', !f.all);
+            });
+        }
+
+        function applyColumnFilters() {
+            renderVisibleRows();
+        }
+
+        document.addEventListener('click', (event) => {
+            if (!openFilterCol) return;
+            const menu = document.getElementById('filterMenu');
+            if (menu.contains(event.target)) return;
+            closeFilterMenu();
+        });
+        window.addEventListener('scroll', closeFilterMenu, true);
+
+        function filterScanResults() {
+            renderVisibleRows();
+        }
+
+        function invertSelection() {
+            scanData.filter(matchesScanFilters).forEach(res => {
+                const id = targetId(res.IP, res.Port);
+                if (selectedTargetIds.has(id)) selectedTargetIds.delete(id);
+                else selectedTargetIds.add(id);
+            });
+            updateSelectedCount();
+            filterScanResults();
+        }
+
+        function updateEmptyState() {
+            const empty = document.getElementById('tableEmpty');
+            if (!empty) return;
+            if (scanData.length === 0) {
+                empty.style.display = 'flex';
+                empty.innerHTML = '<span class="empty-icon">☁️</span><span>暂无扫描结果</span><span style="font-size:12.5px;">配置好参数后点击「开始扫描与测试」</span>';
+            } else if (!scanData.some(matchesScanFilters)) {
+                empty.style.display = 'flex';
+                empty.innerHTML = '<span class="empty-icon">🔍</span><span>没有符合筛选条件的结果</span>';
+            } else {
+                empty.style.display = 'none';
+            }
+        }
+
+        // ---------------- 选择 ----------------
+        function toggleResultSelection(id, selected) {
+            if (selected) selectedTargetIds.add(id);
+            else selectedTargetIds.delete(id);
+            updateSelectedCount();
+            updateSelectAllState();
+        }
+
+        function toggleSelectAll(selected) {
+            scanData.filter(matchesScanFilters).forEach(res => {
+                const id = targetId(res.IP, res.Port);
+                if (selected) selectedTargetIds.add(id);
+                else selectedTargetIds.delete(id);
+            });
+            updateSelectedCount();
+            filterScanResults();
+        }
+
+        function updateSelectAllState() {
+            const visible = scanData.filter(matchesScanFilters);
+            const selected = visible.filter(res => selectedTargetIds.has(targetId(res.IP, res.Port))).length;
+            const checked = visible.length > 0 && selected === visible.length;
+            const header = document.getElementById('selectAllHeader');
+            const all = document.getElementById('selectAllResults');
+            if (header) header.checked = checked;
+            if (all) all.checked = checked;
+        }
+
+        function updateSelectedCount() {
+            const el = document.getElementById('selectedCount');
+            if (el) el.textContent = `已选 ${selectedTargetIds.size} 项`;
+        }
+
+        // ---------------- 颜色 ----------------
+        function getLatencyColor(latencyStr) {
+            const latency = parseFloat(latencyStr);
+            if (isNaN(latency)) return 'var(--muted)';
+            if (latency < 100) return 'var(--ok)';
+            if (latency < 200) return 'var(--warn)';
+            return 'var(--err)';
+        }
+
+        function latColorBg(colorVar) {
+            if (colorVar === 'var(--ok)') return 'var(--ok-soft)';
+            if (colorVar === 'var(--warn)') return 'var(--accent-soft)';
+            if (colorVar === 'var(--err)') return 'var(--err-soft)';
+            return 'transparent';
+        }
+
+        function getSpeedResultColor(speedText) {
+            if (typeof speedText !== 'string') speedText = String(speedText ?? '');
+            if (speedText.includes('Mbps')) {
+                const val = parseFloat(speedText);
+                if (val > 80) return 'var(--ok)';
+                if (val > 40) return 'var(--warn)';
+                return 'var(--text)';
+            }
+            if (speedText.includes('连接错误') || speedText.includes('URL解析错误')) {
+                return 'var(--err)';
+            }
+            return 'var(--text)';
+        }
+
+        // ---------------- IP 库 / 待选列表 ----------------
+        function fillTargetList(content, count) {
+            document.getElementById('manualIPTargets').value = content || '';
+            saveTargetList();
+            updateListCount();
+            updatePrimaryButton();
+            log(`IP 库载入完成，共 ${count} 行`);
+        }
+
+        function updateListCount() {
+            const lines = countNonEmptyLines(document.getElementById('manualIPTargets').value);
+            document.getElementById('listCount').textContent = `${lines} 行`;
+        }
+
+        function countNonEmptyLines(text) {
+            return String(text || '').split('\n').filter(l => l.trim() !== '').length;
+        }
+
+        function clearTargetList() {
+            document.getElementById('manualIPTargets').value = '';
+            saveTargetList();
+            updateListCount();
+            updatePrimaryButton();
+        }
+
+        function loadLibrary() {
+            if (!ws || ws.readyState !== WebSocket.OPEN) {
+                log('尚未连接服务器，请稍候再试');
+                return;
+            }
+            const lib = document.getElementById('ipLibrary').value;
+            const data = { library: lib };
+            if (lib === 'as') {
+                const asn = document.getElementById('asnInput').value.trim();
+                if (!/^[0-9]+$/.test(asn.replace(/^AS/i, ''))) {
+                    log('请先输入有效的 AS 号（纯数字，如 3258）');
+                    return;
+                }
+                data.asn = asn.replace(/^AS/i, '');
+            } else if (lib === 'url') {
+                const url = document.getElementById('urlInput').value.trim();
+                if (!/^https?:\/\//.test(url)) {
+                    log('请先输入有效的列表 URL（http/https）');
+                    return;
+                }
+                data.asn = url;
+            }
+            log('正在载入 IP 库...');
+            ws.send(JSON.stringify({ type: 'load_library', data }));
+        }
+
+        let targetSaveTimer;
+        function saveTargetList() {
+            clearTimeout(targetSaveTimer);
+            const content = document.getElementById('manualIPTargets').value;
+            try {
+                if (window.Android && typeof Android.saveTargetList === 'function') Android.saveTargetList(content);
+                else localStorage.setItem('cfdata_target_list', content);
+            } catch (e) { log('待选列表保存失败'); }
+        }
+
+        function initIPLibrary() {
+            try {
+                document.getElementById('manualIPTargets').value = window.Android && typeof Android.loadTargetList === 'function'
+                    ? Android.loadTargetList() : localStorage.getItem('cfdata_target_list') || '';
+            } catch (e) {}
+            updateListCount();
+            document.getElementById('manualIPTargets').addEventListener('input', () => {
+                updateListCount();
+                updatePrimaryButton();
+                clearTimeout(targetSaveTimer);
+                targetSaveTimer = setTimeout(saveTargetList, 250);
+            });
+            document.getElementById('manualIPTargets').addEventListener('change', saveTargetList);
+            document.addEventListener('visibilitychange', () => {if (document.hidden) saveTargetList();});
+            const fileInput = document.getElementById('localIPFile');
+            fileInput.addEventListener('change', async () => {
+                const file = fileInput.files[0];
+                if (!file) return;
+                if(file.size > 8*1024*1024){log("导入文件超过 8 MiB，请拆分后导入");fileInput.value="";return;}
+                try {
+                    const content = await file.text();
+                    fillTargetList(content, countNonEmptyLines(content));
+                    log(`已导入本地文件 ${file.name}`);
+                } catch (e) {
+                    log('读取本地文件失败，请重试');
+                }
+                fileInput.value = '';
+            });
+            document.getElementById('ipLibrary').addEventListener('change', (e) => {
+                const v = e.target.value;
+                document.getElementById('asnInput').hidden = v !== 'as';
+                document.getElementById('urlInput').hidden = v !== 'url';
+            });
+        }
+
+        // ---------------- 本机出站 IP ----------------
+        async function fetchJSON(url, timeoutMs) {
+            try {
+                const ctrl = new AbortController();
+                const timer = setTimeout(() => ctrl.abort(), timeoutMs || 5000);
+                const resp = await fetch(url, { signal: ctrl.signal });
+                clearTimeout(timer);
+                return await resp.json();
+            } catch (e) {
+                return null;
+            }
+        }
+
+        async function initMyIP() {
+            const setCard = async (ipElId, orgElId, badgeElId, family) => {
+                const ipEl = document.getElementById(ipElId);
+                const orgEl = document.getElementById(orgElId);
+                const badgeEl = document.getElementById(badgeElId);
+                const info = await fetchJSON('/api/myip?family=' + family, 12000);
+                if (!info || !info.ip) {
+                    ipEl.textContent = '未检测到';
+                    orgEl.textContent = '';
+                    return;
+                }
+                ipEl.textContent = info.ip;
+                const carrier = info.carrier || '';
+                if (carrier) {
+                    orgEl.textContent = carrier + '优选';
+                } else if (info.org) {
+                    orgEl.textContent = info.org;
+                } else {
+                    orgEl.textContent = ' ';
+                }
+                const badgeText = [info.country, carrier].filter(Boolean).join(' · ');
+                if (badgeText) {
+                    badgeEl.textContent = badgeText;
+                    badgeEl.hidden = false;
+                }
+            };
+            await setCard('myip4', 'myip4org', 'myip4badge', '4');
+            await setCard('myip6', 'myip6org', 'myip6badge', '6');
+        }
+
+        // ---------------- 其他 UI ----------------
+        function updateCFIdentity(type) {
+            const identity = document.getElementById('cfIdentity');
+            if (!identity) return;
+            identity.textContent = type ? `CF 类型：${type}` : 'CF 类型：等待识别';
+        }
+
+        function updateBadge(id, count) {
+            const el = document.getElementById(id);
+            if (el) el.textContent = count;
+        }
+
+        function updateProgress(current, total, statusText) {
+            const bar = document.getElementById('progressBar');
+            const label = document.getElementById('progressLabel');
+            const percent = Math.min(100, Math.round((current / total) * 100));
+            bar.style.width = percent + '%';
+            if (label) label.textContent = `${statusText} · ${percent}%`;
+        }
+
+        function setProgressState(state) {
+            const track = document.getElementById('progressTrack');
+            const label = document.getElementById('progressLabel');
+            const bar = document.getElementById('progressBar');
+            track.classList.remove('error', 'ok');
+            if (state === 'error') {
+                track.classList.add('error');
+                bar.style.width = '100%';
+                if (label) label.textContent = '任务失败';
+            } else if (state === 'done') {
+                track.classList.add('ok');
+                bar.style.width = '100%';
+                if (label) label.textContent = '扫描完成，可直接测速';
+            } else if (state === 'paused') {
+                bar.style.width = '100%';
+                if (label) label.textContent = '扫描已暂停，可继续扫描';
+            } else {
+                if (label) label.textContent = '准备中';
+            }
+        }
+
+        function updateStatus(text, connected) {
+            const el = document.getElementById('status');
+            const textEl = el.querySelector('.status-text');
+            const nextText = typeof text === 'string' ? text.replace(/^[●!·\s]+/, '') : text;
+            if (textEl) textEl.textContent = nextText;
+            el.classList.toggle('ok', !!connected);
+            el.classList.toggle('err', !connected);
+        }
+
+        function toggleLog() {
+            const box = document.getElementById('logBox');
+            const hidden = box.classList.toggle('is-hidden');
+            document.querySelector('.log-toggle').innerHTML = (hidden ? '显示日志' : '隐藏日志') + ' <span id="logChevron">' + (hidden ? '▾' : '▴') + '</span>';
+        }
+
+        function log(text) {
+            const box = document.getElementById('logBox');
+            while (box.children.length >= 250) box.removeChild(box.firstChild);
+            const row = document.createElement('div');
+            const time = document.createElement('span');
+            time.className = 'log-time';
+            time.textContent = `[${new Date().toLocaleTimeString()}]`;
+            row.appendChild(time);
+            row.appendChild(document.createTextNode(text));
+            box.appendChild(row);
+            box.scrollTop = box.scrollHeight;
+        }
+
+        // ---------------- 主题 ----------------
+        function applyTheme(mode) {
+            const resolvedMode = mode === 'dark' ? 'dark' : 'light';
+            document.body.classList.toggle('dark-theme', resolvedMode === 'dark');
+            const toggle = document.getElementById('themeToggle');
+            if (toggle) toggle.textContent = resolvedMode === 'dark' ? '☀️' : '🌙';
+            window.__cfThemeMode = resolvedMode;
+        }
+
+        function toggleTheme() {
+            setThemeMode(window.__cfThemeMode === 'dark' ? 'light' : 'dark');
+        }
+
+        function setThemeMode(mode) {
+            const nextMode = mode === 'dark' ? 'dark' : 'light';
+            try {
+                localStorage.setItem('cfdata_theme_mode', nextMode);
+            } catch (e) {}
+            applyTheme(nextMode);
+        }
+
+        function initTheme() {
+            let mode = 'light';
+            try {
+                const saved = localStorage.getItem('cfdata_theme_mode');
+                if (saved === 'light' || saved === 'dark') {
+                    mode = saved;
+                } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+                    mode = 'dark';
+                }
+            } catch (e) {}
+            applyTheme(mode);
+        }
+
+        // ---------------- 测速地址预设 ----------------
+        const SPEED_PRESETS = [
+            'speed.cloudflare.com/__down?bytes=99999999',
+            'cf.090227.xyz/__down?bytes=99999999',
+            'speed.okl.abrdns.com/__down?bytes=99999999'
+        ];
+
+        // 优选域名 / UUID / WS 路径：输入即自动保存
+        function initProbeSettings() {
+            [['probeDomain', 'cfdata_probe_domain'], ['probeUUID', 'cfdata_probe_uuid'], ['wsPath', 'cfdata_ws_path']].forEach(([id, key]) => {
+                const el = document.getElementById(id);
+                if (!el) return;
+                const save = () => {
+                    try {
+                        const v = el.value.trim();
+                        if (v) localStorage.setItem(key, v);
+                        else localStorage.removeItem(key);
+                    } catch (e) {}
+                };
+                el.addEventListener('input', save);
+                el.addEventListener('change', save);
+            });
+
+            const verifyChoice = document.getElementById('confirmVLESS');
+            const key = 'cfdata_confirm_vless';
+            const bridge = window.Android;
+            const nativePreference = bridge && typeof bridge.getVlessVerificationEnabled === 'function' && typeof bridge.saveVlessVerificationEnabled === 'function';
+            try {
+                verifyChoice.checked = nativePreference ? bridge.getVlessVerificationEnabled() === true : localStorage.getItem(key) === '1';
+            } catch (e) {}
+            verifyChoice.addEventListener('change', () => {
+                try {
+                    if (nativePreference) bridge.saveVlessVerificationEnabled(verifyChoice.checked);
+                    else if (verifyChoice.checked) localStorage.setItem(key, '1');
+                    else localStorage.removeItem(key);
+                } catch (e) {}
+            });
+        }
+
+        function initCopyPreview() {
+            document.getElementById('copyFormat').addEventListener('input', () => {
+                updateCopyPreview();
+                saveCopySettings();
+            });
+            document.querySelectorAll('[data-copy-field]').forEach(input => {
+                input.addEventListener('change', () => {
+                    updateCopyPreview();
+                    saveCopySettings();
+                });
+            });
+        }
+
+        function initSpeedPreset() {
+            const preset = document.getElementById('speedUrlPreset');
+            const input = document.getElementById('speedUrl');
+            preset.addEventListener('change', () => {
+                if (preset.value) input.value = preset.value;
+            });
+            input.addEventListener('input', () => {
+                const value = input.value.trim();
+                preset.value = SPEED_PRESETS.includes(value) ? value : '';
+            });
+            syncSpeedPreset();
+        }
+
+        function syncSpeedPreset() {
+            const preset = document.getElementById('speedUrlPreset');
+            const input = document.getElementById('speedUrl');
+            preset.value = SPEED_PRESETS.includes(input.value.trim()) ? input.value.trim() : '';
+        }
+
+        function applyMobileProfile(name) {
+            const profiles={economy:[256,16,8,2,1],balanced:[512,32,16,4,1],fast:[2048,64,32,8,2]};
+            const values=profiles[name] || profiles.balanced;
+            ['maxTargets','tcpConc','tlsConc','v2Conc','speedConc'].forEach((id,i)=>{
+                document.getElementById(id).value=values[i];
+                localStorage.setItem('cfdata_mobile_'+id,String(values[i]));
+            });
+            localStorage.setItem('cfdata_mobile_profile',name);
+        }
+        function abortMobileTask(){if(ws && ws.readyState===WebSocket.OPEN)ws.send(JSON.stringify({type:'abort_task',data:{}}));}
+        function exportMobileResults(share) {
+            const selected=scanData.filter(r=>selectedTargetIds.has(targetId(r.IP,r.Port)));
+            if(!selected.length){log('请先勾选结果');return;}
+            const text=(copyMode==='vless'?selected.map(genVlessLink):selected.map(formatTargetForCopy)).join('\n');
+            if(window.Android){if(share)Android.share(text);else Android.export('CF优选结果.txt',text);closeCopyModal();}
+            else copySelectedResults();
+        }
+        // ---------------- 初始化 ----------------
+        (function init() {
+            initTheme();
+            const savedProfile=localStorage.getItem('cfdata_mobile_profile') || 'balanced';
+            document.getElementById('mobileProfile').value=savedProfile;
+            ['tcpConc','tlsConc','v2Conc','speedConc','maxTargets','testDelay'].forEach(id=>{
+                const field=document.getElementById(id);
+                const saved=localStorage.getItem('cfdata_mobile_'+id);
+                if(saved!==null)field.value=saved;
+                field.addEventListener('change',()=>localStorage.setItem('cfdata_mobile_'+id,field.value));
+            });
+            initIPLibrary();
+            initSpeedPreset();
+            initCopyPreview();
+            initVlessFields();
+            initProbeSettings();
+            initMyIP();
+            try {
+                const saved = localStorage.getItem('cfdata_speed_url');
+                if (saved) {
+                    const input = document.getElementById('speedUrl');
+                    if (input) input.value = saved;
+                }
+                const savedPort = localStorage.getItem('cfdata_scan_port');
+                if (savedPort) document.getElementById('scanPort').value = savedPort;
+                const savedDomain = localStorage.getItem('cfdata_probe_domain');
+                if (savedDomain !== null) document.getElementById('probeDomain').value = savedDomain;
+                const savedUUID = localStorage.getItem('cfdata_probe_uuid');
+                if (savedUUID !== null) document.getElementById('probeUUID').value = savedUUID;
+                const savedWSPath = localStorage.getItem('cfdata_ws_path');
+                if (savedWSPath !== null) document.getElementById('wsPath').value = savedWSPath;
+            } catch (e) {}
+            syncSpeedPreset();
+            connect();
+        })();
+    </script>
+</body>
+</html>

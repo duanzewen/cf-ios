@@ -1,0 +1,12 @@
+# 构建产物
+build/
+ios/Frameworks/
+*.xcarchive
+*.ipa
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+
+# 系统垃圾
+.DS_Store
+Thumbs.db
